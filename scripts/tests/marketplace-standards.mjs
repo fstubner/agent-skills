@@ -99,33 +99,39 @@ expect('generated marketplace packages share the release version and canonical r
     rootManifest.version === version, `${rootManifest.version} != ${version}`);
 }
 
-const release = fs.readFileSync(path.join(root, '.github', 'workflows', 'release.yml'), 'utf8');
+const release = fs.readFileSync(path.join(root, '.github', 'workflows', 'release.yml'), 'utf8').replace(/\r\n/g, '\n');
 const runtime = fs.readFileSync(path.join(root, '.github', 'workflows', 'runtime-smoke.yml'), 'utf8');
 const drift = fs.readFileSync(path.join(root, '.github', 'workflows', 'standards-drift.yml'), 'utf8');
 
 expect('release: tag must match VERSION',
   release.includes('test "$GITHUB_REF_NAME" = "v${VERSION_VALUE}"'));
-expect('release: full tests and runtime installs gate the one build',
-  /build-once:\s+needs: \[tests, runtime-smoke\]/m.test(release));
+expect('release: full tests, runtime installs and provenance gate the one build',
+  /build-once:\s+needs: \[tests, runtime-smoke, provenance\]/m.test(release));
 expect('release: archive is built exactly once',
   (release.match(/git archive/g) || []).length === 1);
-expect('release: publish consumes the build-once artifact',
-  /publish:\s+needs: build-once/m.test(release));
-// Both indices are required to exist first. An audit found that without
-// that, deleting the checksum step entirely makes indexOf return -1, and
-// -1 is less than any real offset — so the ordering assertion would keep
-// passing on a release that verifies nothing.
-{
-  const publishAt = release.indexOf('publish:');
-  const checksumAt = release.indexOf('sha256sum --check SHA256SUMS', publishAt);
-  const createAt = release.indexOf('gh release create', publishAt);
-  expect('release: checksum is verified before publication',
-    publishAt >= 0 && checksumAt >= 0 && createAt >= 0 && checksumAt < createAt,
-    `publish@${publishAt} checksum@${checksumAt} create@${createAt}`);
+const publish = release.match(/^  publish:\n([^]*?)(?=^  verify-published:\n)/m)?.[1] ?? '';
+const readback = release.match(/^  verify-published:\n([^]*)/m)?.[1] ?? '';
+const digestCheck = 'printf \'%s  %s\\n\' "$RECEIPT_PACKAGE_SHA256" "$RECEIPT_PACKAGE_NAME" | sha256sum --check --strict -';
+const attemptCheck = 'test "$RECEIPT_PACKAGE_STAMP" = "$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT"';
+function precedes(block, first, second) {
+  const start = block.indexOf(first);
+  const end = block.indexOf(second);
+  return start >= 0 && end >= 0 && start < end;
 }
-expect('release: published bytes are downloaded and verified again',
-  release.includes('gh release download "$GITHUB_REF_NAME"') &&
-    (release.match(/sha256sum --check SHA256SUMS/g) || []).length === 2);
+expect('release: publish consumes the exact current-attempt build artifact',
+  /\bneeds: build-once\b/.test(publish) &&
+    /artifact-ids: \$\{\{ needs\.build-once\.outputs\.artifact_id \}\}/.test(publish) &&
+    precedes(publish, attemptCheck, 'actions/download-artifact@'));
+expect('release: independently supplied checksum is verified before publication',
+  /RECEIPT_PACKAGE_SHA256: \$\{\{ needs\.build-once\.outputs\.package_sha256 \}\}/.test(publish) &&
+    precedes(publish, digestCheck, 'gh release create'));
+expect('release: draft bytes are downloaded and verified against the same independent checksum',
+  /needs: \[build-once, publish\]/.test(readback) &&
+    /RECEIPT_PACKAGE_SHA256: \$\{\{ needs\.build-once\.outputs\.package_sha256 \}\}/.test(readback) &&
+    precedes(readback, attemptCheck, 'gh release download "$GITHUB_REF_NAME"') &&
+    precedes(readback, 'gh release download "$GITHUB_REF_NAME"', digestCheck) &&
+    precedes(readback, digestCheck, 'tar -xzf "$RECEIPT_PACKAGE_NAME"'));
+
 expect('release: third-party artifact actions are immutable-SHA pinned',
   /actions\/upload-artifact@[0-9a-f]{40}/.test(release) &&
     /actions\/download-artifact@[0-9a-f]{40}/.test(release));
