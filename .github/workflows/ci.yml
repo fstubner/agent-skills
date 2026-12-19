@@ -12,9 +12,15 @@ on:
       - '**'
   pull_request:
   workflow_call:
+    outputs:
+      commit_receipt:
+        value: ${{ jobs.commit-receipt.outputs.gate }}
 
 jobs:
   tests:
+    outputs:
+      linux: ${{ steps.receipt_stamp.outputs.linux }}
+      windows: ${{ steps.receipt_stamp.outputs.windows }}
     strategy:
       fail-fast: false
       matrix:
@@ -89,3 +95,49 @@ jobs:
         run: |
           node code-organization/scripts/check-organization.js --root . --exclude eval/fixtures-v2 --exclude eval/runs --exclude eval/runs-superseded --exclude eval/grader-fixtures-v2 --exclude fixtures --exclude plugins --exclude tooling
           node code-smells/scripts/check-smells.js --root . --exclude eval/fixtures-v2 --exclude eval/runs --exclude eval/runs-superseded --exclude eval/grader-fixtures-v2 --exclude fixtures --exclude plugins --exclude tooling
+      - name: Record tested platform commit and attempt
+        id: receipt_stamp
+        shell: bash
+        env:
+          RECEIPT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          case "$RUNNER_OS" in
+            Linux) platform=linux ;;
+            Windows) platform=windows ;;
+            *) exit 1 ;;
+          esac
+          node scripts/provenance.mjs stamp "$platform" "$(git rev-parse HEAD)"
+
+  commit-receipt:
+    name: Commit-bound ci receipt
+    if: ${{ always() }}
+    needs: [tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      gate: ${{ steps.receipt.outputs.gate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - run: node --test scripts/provenance.test.mjs
+      - id: receipt
+        name: Require this commit and this attempt
+        shell: bash
+        env:
+          RECEIPT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          RECEIPT_TESTS_RESULT: ${{ needs.tests.result }}
+          RECEIPT_TESTS_STAMP: ${{ needs.tests.outputs.linux }}
+          RECEIPT_LINUX_RESULT: ${{ needs.tests.result }}
+          RECEIPT_WINDOWS_RESULT: ${{ needs.tests.result }}
+          RECEIPT_LINUX_STAMP: ${{ needs.tests.outputs.linux }}
+          RECEIPT_WINDOWS_STAMP: ${{ needs.tests.outputs.windows }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/provenance.mjs emit ci "$RUNNER_TEMP/ci-receipt.json"
+          printf '%s\n' '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/ci-receipt.json" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
