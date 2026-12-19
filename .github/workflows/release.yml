@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
       - name: Require this release commit and attempt
@@ -41,7 +41,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node scripts/provenance.mjs emit release "$RUNNER_TEMP/provenance-receipt.json"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: provenance-receipt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/provenance-receipt.json
@@ -62,7 +62,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: provenance-receipt-${{ github.run_attempt }}
           path: provenance
@@ -103,7 +103,7 @@ jobs:
           read -r digest _ < <(sha256sum "dist/$name")
           [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           printf 'package_name=%s\npackage_sha256=%s\n' "$name" "$digest" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload_release_package
         with:
           name: release-package-${{ github.run_attempt }}
@@ -130,7 +130,7 @@ jobs:
           [[ "$RECEIPT_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           [[ "$RECEIPT_PACKAGE_NAME" =~ ^agent-skills-[A-Za-z0-9._+-]+\.tar\.gz$ ]]
           [[ "$RECEIPT_PACKAGE_SHA256" =~ ^[a-f0-9]{64}$ ]]
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build-once.outputs.artifact_id }}
           path: dist
