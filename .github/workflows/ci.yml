@@ -40,7 +40,8 @@ jobs:
             ASSET="vale_${VALE_VERSION}_Windows_64-bit.zip"
             curl --fail --show-error --location "https://github.com/errata-ai/vale/releases/download/v${VALE_VERSION}/${ASSET}" -o "/tmp/${ASSET}"
             echo "3a8884774973b6f2826877e1c6388a5feae4704ef88a9a9c912c77ce186990f3  /tmp/${ASSET}" | sha256sum --check
-            unzip -o "/tmp/${ASSET}" -d "$HOME/.local/bin" vale.exe
+            ARCHIVE_PATH="$(cygpath -aw "/tmp/${ASSET}")" BIN_DIR="$(cygpath -aw "$HOME/.local/bin")" EXE_NAME="vale.exe" \
+              powershell.exe -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead($env:ARCHIVE_PATH); try { $entry = $zip.GetEntry($env:EXE_NAME); if ($null -eq $entry -or $entry.Length -le 0) { throw "Expected executable missing from archive" }; [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $env:BIN_DIR $env:EXE_NAME), $true) } finally { $zip.Dispose() }'
             # GITHUB_PATH entries on Windows must be Windows-style
             # (C:\...) — a bash-native POSIX path like /c/Users/... is
             # invisible to Node's spawnSync('vale', ...) later in this same
@@ -70,7 +71,8 @@ jobs:
             ASSET="gitleaks_${GITLEAKS_VERSION}_windows_x64.zip"
             curl --fail --show-error --location "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${ASSET}" -o "/tmp/${ASSET}"
             echo "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e  /tmp/${ASSET}" | sha256sum --check
-            unzip -o "/tmp/${ASSET}" -d "$HOME/.local/bin" gitleaks.exe
+            ARCHIVE_PATH="$(cygpath -aw "/tmp/${ASSET}")" BIN_DIR="$(cygpath -aw "$HOME/.local/bin")" EXE_NAME="gitleaks.exe" \
+              powershell.exe -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead($env:ARCHIVE_PATH); try { $entry = $zip.GetEntry($env:EXE_NAME); if ($null -eq $entry -or $entry.Length -le 0) { throw "Expected executable missing from archive" }; [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $env:BIN_DIR $env:EXE_NAME), $true) } finally { $zip.Dispose() }'
             # Same Windows-style-path requirement as the vale install above.
             cygpath -w "$HOME/.local/bin" >> "$GITHUB_PATH"
           else
