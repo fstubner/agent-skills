@@ -1,0 +1,7 @@
+# Commit-bound CI receipts
+
+This exact-base candidate adds a required success receipt to reusable CI, the native runtime smoke workflow and the existing release dependency chain. Existing matrix and runtime checks remain intact. CI records the checked-out GitHub merge SHA for pull requests and records the PR head separately. It never uses a PR status to authorize a version tag release. Each required runner records the actual checkout SHA, run ID and attempt at the end of its checks. Static runner labels avoid matrix output overwrites. A re-run with reused earlier-attempt evidence fails closed. Re-run all jobs when qualifying a fresh attempt.
+
+The release job consumes only same-workflow GitHub job statuses and receipt outputs. Before the existing build, it verifies the exact canonical receipt artifact for that run attempt against the expected repository, event, ref, commit and complete required-job set. User-authored PR prose, manual receipt input, skipped/canceled jobs and older or conflicting receipts are not accepted. The JSON is an audit receipt, not a signature or substitute for branch protection. Restrict changes to these workflow files and scripts through required review and require the new `Commit-bound ci receipt` check when approving the rollout.
+
+Offline checks cannot prove GitHub branch protection or hosted output behavior. Smoke one authorized non-publishing PR and verify both matrix outputs in a fresh attempt. Do not push a release tag during qualification: the existing tag workflow can create a draft GitHub release.

@@ -2,6 +2,9 @@ name: runtime-smoke
 
 on:
   workflow_call:
+    outputs:
+      commit_receipt:
+        value: ${{ jobs.commit-receipt.outputs.gate }}
   workflow_dispatch:
   schedule:
     - cron: '23 5 * * 2'
@@ -15,6 +18,8 @@ concurrency:
 
 jobs:
   native-installs:
+    outputs:
+      receipt: ${{ steps.receipt_stamp.outputs.native }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -69,7 +74,16 @@ jobs:
           # accepted without silently passing duplicate installs.
           node scripts/verify-installed-package.mjs --search-root "$HOME/.gemini"
 
+      - name: Record exact native commit and attempt
+        id: receipt_stamp
+        shell: bash
+        env:
+          RECEIPT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/provenance.mjs stamp native "$(git rev-parse HEAD)"
+
   gemini-install:
+    outputs:
+      receipt: ${{ steps.receipt_stamp.outputs.gemini }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -91,3 +105,41 @@ jobs:
           gemini extensions install "$GITHUB_WORKSPACE" --consent --skip-settings
           gemini extensions list
           node scripts/verify-installed-package.mjs --search-root "$HOME/.gemini/extensions"
+      - name: Record exact gemini commit and attempt
+        id: receipt_stamp
+        shell: bash
+        env:
+          RECEIPT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/provenance.mjs stamp gemini "$(git rev-parse HEAD)"
+
+  commit-receipt:
+    name: Commit-bound runtime receipt
+    if: ${{ always() }}
+    needs: [native-installs, gemini-install]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      gate: ${{ steps.receipt.outputs.gate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - run: node --test scripts/provenance.test.mjs
+      - id: receipt
+        name: Require this commit and this attempt
+        shell: bash
+        env:
+          RECEIPT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          RECEIPT_NATIVE_RESULT: ${{ needs.native-installs.result }}
+          RECEIPT_GEMINI_RESULT: ${{ needs.gemini-install.result }}
+          RECEIPT_NATIVE_STAMP: ${{ needs.native-installs.outputs.receipt }}
+          RECEIPT_GEMINI_STAMP: ${{ needs.gemini-install.outputs.receipt }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/provenance.mjs emit runtime "$RUNNER_TEMP/runtime-receipt.json"
+          printf '%s\n' '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/runtime-receipt.json" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"

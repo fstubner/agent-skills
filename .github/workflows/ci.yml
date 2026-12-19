@@ -12,9 +12,15 @@ on:
       - '**'
   pull_request:
   workflow_call:
+    outputs:
+      commit_receipt:
+        value: ${{ jobs.commit-receipt.outputs.gate }}
 
 jobs:
   tests:
+    outputs:
+      linux: ${{ steps.receipt_stamp.outputs.linux }}
+      windows: ${{ steps.receipt_stamp.outputs.windows }}
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +40,8 @@ jobs:
             ASSET="vale_${VALE_VERSION}_Windows_64-bit.zip"
             curl --fail --show-error --location "https://github.com/errata-ai/vale/releases/download/v${VALE_VERSION}/${ASSET}" -o "/tmp/${ASSET}"
             echo "3a8884774973b6f2826877e1c6388a5feae4704ef88a9a9c912c77ce186990f3  /tmp/${ASSET}" | sha256sum --check
-            unzip -o "/tmp/${ASSET}" -d "$HOME/.local/bin" vale.exe
+            ARCHIVE_PATH="$(cygpath -aw "/tmp/${ASSET}")" BIN_DIR="$(cygpath -aw "$HOME/.local/bin")" EXE_NAME="vale.exe" \
+              powershell.exe -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead($env:ARCHIVE_PATH); try { $entry = $zip.GetEntry($env:EXE_NAME); if ($null -eq $entry -or $entry.Length -le 0) { throw "Expected executable missing from archive" }; [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $env:BIN_DIR $env:EXE_NAME), $true) } finally { $zip.Dispose() }'
             # GITHUB_PATH entries on Windows must be Windows-style
             # (C:\...) — a bash-native POSIX path like /c/Users/... is
             # invisible to Node's spawnSync('vale', ...) later in this same
@@ -64,7 +71,8 @@ jobs:
             ASSET="gitleaks_${GITLEAKS_VERSION}_windows_x64.zip"
             curl --fail --show-error --location "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${ASSET}" -o "/tmp/${ASSET}"
             echo "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e  /tmp/${ASSET}" | sha256sum --check
-            unzip -o "/tmp/${ASSET}" -d "$HOME/.local/bin" gitleaks.exe
+            ARCHIVE_PATH="$(cygpath -aw "/tmp/${ASSET}")" BIN_DIR="$(cygpath -aw "$HOME/.local/bin")" EXE_NAME="gitleaks.exe" \
+              powershell.exe -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead($env:ARCHIVE_PATH); try { $entry = $zip.GetEntry($env:EXE_NAME); if ($null -eq $entry -or $entry.Length -le 0) { throw "Expected executable missing from archive" }; [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $env:BIN_DIR $env:EXE_NAME), $true) } finally { $zip.Dispose() }'
             # Same Windows-style-path requirement as the vale install above.
             cygpath -w "$HOME/.local/bin" >> "$GITHUB_PATH"
           else
@@ -89,3 +97,49 @@ jobs:
         run: |
           node code-organization/scripts/check-organization.js --root . --exclude eval/fixtures-v2 --exclude eval/runs --exclude eval/runs-superseded --exclude eval/grader-fixtures-v2 --exclude fixtures --exclude plugins --exclude tooling
           node code-smells/scripts/check-smells.js --root . --exclude eval/fixtures-v2 --exclude eval/runs --exclude eval/runs-superseded --exclude eval/grader-fixtures-v2 --exclude fixtures --exclude plugins --exclude tooling
+      - name: Record tested platform commit and attempt
+        id: receipt_stamp
+        shell: bash
+        env:
+          RECEIPT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          case "$RUNNER_OS" in
+            Linux) platform=linux ;;
+            Windows) platform=windows ;;
+            *) exit 1 ;;
+          esac
+          node scripts/provenance.mjs stamp "$platform" "$(git rev-parse HEAD)"
+
+  commit-receipt:
+    name: Commit-bound ci receipt
+    if: ${{ always() }}
+    needs: [tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      gate: ${{ steps.receipt.outputs.gate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - run: node --test scripts/provenance.test.mjs
+      - id: receipt
+        name: Require this commit and this attempt
+        shell: bash
+        env:
+          RECEIPT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          RECEIPT_TESTS_RESULT: ${{ needs.tests.result }}
+          RECEIPT_TESTS_STAMP: ${{ needs.tests.outputs.linux }}
+          RECEIPT_LINUX_RESULT: ${{ needs.tests.result }}
+          RECEIPT_WINDOWS_RESULT: ${{ needs.tests.result }}
+          RECEIPT_LINUX_STAMP: ${{ needs.tests.outputs.linux }}
+          RECEIPT_WINDOWS_STAMP: ${{ needs.tests.outputs.windows }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/provenance.mjs emit ci "$RUNNER_TEMP/ci-receipt.json"
+          printf '%s\n' '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/ci-receipt.json" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
